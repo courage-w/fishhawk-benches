@@ -92,7 +92,7 @@ Selected chips and the current page turn solid ink.
 
 ## Run it locally
 
-Requires Node.js 20.9 or newer.
+Requires Node.js 24 (pinned in `.nvmrc` and `package.json`; with nvm, run `nvm use`).
 
 ```bash
 npm install
@@ -151,39 +151,81 @@ Useful options: `npx playwright test -g "contact form"` runs matching tests only
 `test-results/`; open it with `npx playwright show-trace <path to trace.zip>` to step through
 what the browser saw.
 
-## Environment variables
+## Deployment & Hosting
 
-Copy [`.env.example`](.env.example) to `.env.local` for local work. In production, set them in
-Vercel → Settings → Environment Variables. Never commit real values, and never give a secret a
-`NEXT_PUBLIC_` name, because those are sent to browsers.
+The site runs on **Vercel**, connected to this GitHub repo. Every push to `main` deploys
+production at https://fishhawk-benches.vercel.app; other branches get preview URLs. There's no
+`vercel.json`: Vercel detects Next.js and the defaults below are all it needs.
 
-```bash
-# Optional on Vercel (defaults to the production domain). Must be https elsewhere.
-NEXT_PUBLIC_SITE_URL=http://localhost:3000
+| Setting | Value |
+|---|---|
+| Node.js | 24.x (from `engines` in `package.json`) |
+| Install | `npm install` |
+| Build | `npm run build` (`next build`) |
+| Start (non-Vercel hosts) | `npm start`, which runs `next start` and listens on `PORT` (default 3000) |
+| Output | Next.js default (`.next/`). Every page is prerendered; the contact form and share images run as server functions. |
 
-# Contact form (server-only)
-RESEND_API_KEY=            # sending-only key from resend.com
-CONTACT_TO_EMAIL=          # your inbox; without a verified domain it must be the Resend account email
-CONTACT_FROM_EMAIL=        # e.g. "FishHawk Benches <onboarding@resend.dev>"
+### Environment variables to paste into the hosting dashboard
 
-# Optional
-CONTACT_DELIVERY=resend    # or "log" to print messages instead of sending (local only)
-# CONTACT_RATE_LIMIT=5     # messages per visitor per 15 minutes
-# SHOW_DRAFTS=true         # show draft benches in `npm run dev`
-```
+Vercel → Settings → Environment Variables, for **Production** (and Preview if you want the form
+to work there). [`.env.example`](.env.example) explains each one.
 
-## Deploying
+| Name | Kind | Needed? | Value |
+|---|---|---|---|
+| `NEXT_PUBLIC_SITE_URL` | Public | Only off Vercel, or with a custom domain | `https://your-domain` |
+| `RESEND_API_KEY` | Secret | For the contact form | Sending-only key from resend.com |
+| `CONTACT_TO_EMAIL` | Secret | For the contact form | Your inbox (the Resend account email until a domain is verified) |
+| `CONTACT_FROM_EMAIL` | Secret | For the contact form | `FishHawk Benches <onboarding@resend.dev>` until a domain is verified |
+| `CONTACT_RATE_LIMIT` | Server | No | Messages per visitor per 15 minutes (default 5) |
 
-The site is on Vercel, linked to this GitHub repo.
+Anything named `NEXT_PUBLIC_…` is built into the pages and visible to everyone, so never put a
+secret there. After changing a variable, redeploy (Vercel → Deployments → ⋯ → Redeploy) for it to
+take effect.
 
-1. Run `npm run check` and `npm run test:e2e` locally. Both should pass.
-2. Commit and push to `main`. Vercel builds and publishes production automatically. Other
-   branches get preview URLs.
-3. Check the live site once the deployment shows **Ready** in Vercel (or `vercel ls`).
+### Deploying a change
+
+1. Run the three commands under [Testing & Verification](#testing--verification). All must pass.
+2. Commit and push to `main`.
+3. Wait until the deployment shows **Ready** in Vercel (or in `vercel ls`), then do the checks
+   below.
 
 To roll back, open Vercel → Deployments, pick the last good one and choose **Promote to
-Production**, or `git revert <commit>` and push. Custom domains, the contact form's limits and
-other details are in [docs/deploying.md](docs/deploying.md).
+Production**, or `git revert <commit>` and push.
+
+### After deploying: verify
+
+- **Smoke test.** Open the home page, a bench page and the map. Tap a pin, try a filter, and
+  check the browser console shows no errors. A made-up address such as `/nope` should show the
+  "This bench is empty" page.
+- **Contact form.** Send yourself a short message from `/contact` and check it arrives.
+- **Share previews.** Paste a bench link into a messaging app, or check it with
+  https://www.opengraph.xyz. It should show that bench's photo with its name.
+- **Headers.** `curl -I https://fishhawk-benches.vercel.app` should list
+  `Content-Security-Policy` and `Strict-Transport-Security`.
+- **Search files.** `/sitemap.xml`, `/robots.txt` and `/feed.xml` should open and use the live
+  address, not `localhost`.
+
+### Custom domain (DNS and SSL)
+
+1. Vercel → Settings → Domains → **Add**, and enter the domain.
+2. At your domain registrar, add the DNS records Vercel shows (usually an `A` record for the
+   bare domain and a `CNAME` for `www`).
+3. Wait for Vercel to show **Valid Configuration**. It issues and renews the HTTPS certificate
+   by itself.
+4. Set `NEXT_PUBLIC_SITE_URL` to `https://your-domain` and redeploy, so canonical links, the
+   sitemap and share previews use the new address.
+5. To send contact mail from the domain, verify it in Resend and change `CONTACT_FROM_EMAIL`.
+
+### Hosting somewhere else
+
+Any Node 24 host works (Netlify, Render, a VPS): run `npm install && npm run build`, then
+`npm start`. Set `NEXT_PUBLIC_SITE_URL`, or the build stops on purpose rather than publish
+`localhost` links. Security headers and caching come from `next.config.ts`, so they travel with
+the code. The contact form's rate limit is kept in memory per server, which is fine for one
+server.
+
+More detail, including how the contact form is protected, is in
+[docs/deploying.md](docs/deploying.md).
 
 ## Keeping it healthy
 

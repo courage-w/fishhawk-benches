@@ -64,6 +64,11 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       {
+        // App icons rarely change; a week is plenty and a redesign shows up within days.
+        source: "/icon-:size(192|512).png",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
+      {
         // Browsers must check for a new service worker on every visit, or old ones linger.
         source: "/sw.js",
         headers: [{ key: "Cache-Control", value: "no-cache" }],
