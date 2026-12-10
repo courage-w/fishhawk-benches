@@ -14,6 +14,18 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
+/** Benches drawn on the map: single pins plus the count on each numbered pin. */
+async function benchesShown(page: Page) {
+  return page.evaluate(() => {
+    const singles = document.querySelectorAll(".leaflet-container .pin-bench").length;
+    const grouped = [...document.querySelectorAll<HTMLElement>(".leaflet-container .pin-group")].reduce(
+      (sum, el) => sum + Number(el.dataset.count),
+      0,
+    );
+    return singles + grouped;
+  });
+}
+
 function trackErrors(page: Page) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -347,18 +359,57 @@ test.describe("navigation", () => {
 
   test("filters narrow the bench pins", async ({ page }) => {
     await page.goto("/map");
-    const benchPins = page.locator(".leaflet-container .pin-bench");
-    await expect(benchPins.first()).toBeAttached();
-    const all = await benchPins.count();
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    const all = await benchesShown(page);
+    const total = Number(/Showing all (\d+) benches/.exec(await page.getByText(/^Showing all/).innerText())![1]);
+    // Every bench is on the map exactly once, alone or inside a numbered pin.
+    expect(all).toBe(total);
     const water = page.getByRole("button", { name: "Water view" });
     await water.click();
     await expect(water).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText(/^Showing \d+ of \d+ benches\.$/)).toBeVisible();
-    const filtered = await benchPins.count();
+    const status = page.getByText(/^Showing \d+ of \d+ benches\.$/);
+    await expect(status).toBeVisible();
+    const filtered = Number(/^Showing (\d+)/.exec(await status.innerText())![1]);
+    await expect.poll(() => benchesShown(page)).toBe(filtered);
     expect(filtered).toBeGreaterThan(0);
     expect(filtered).toBeLessThan(all);
     await water.click();
-    await expect(benchPins).toHaveCount(all);
+    await expect.poll(() => benchesShown(page)).toBe(all);
+  });
+
+  test("benches too close to tell apart share a numbered pin that zooms in, then lists them", async ({ page }) => {
+    await page.goto("/map");
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    // Twin Benches and Playground Path are 5 m apart: no zoom level can draw them side by side.
+    const group = page.locator('.leaflet-marker-icon[title*="benches close together"][title*="Twin Benches by the Slides"]');
+    await expect(group).toHaveCount(1);
+    const popup = page.locator(".leaflet-popup", { hasText: "benches close together" });
+    for (let i = 0; i < 6 && !(await popup.isVisible()); i++) {
+      await group.click();
+      await page.waitForTimeout(400);
+    }
+    await expect(popup).toBeVisible();
+    await expect(popup.getByRole("link", { name: "Twin Benches by the Slides" })).toBeVisible();
+    await expect(popup.getByRole("link", { name: "Playground Path" })).toBeVisible();
+    await popup.getByRole("link", { name: "Playground Path" }).click();
+    await expect(page).toHaveURL(/\/benches\/playground-path$/);
+  });
+
+  test("numbered pins work from the keyboard", async ({ page }) => {
+    await page.goto("/map");
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    const group = page.locator(".leaflet-marker-icon:has(.pin-group)").first();
+    await expect(group).toBeAttached();
+    await expect(group).toHaveAttribute("role", "button");
+    await expect(group).toHaveAttribute("tabindex", "0");
+    const title = (await group.getAttribute("title"))!;
+    await group.focus();
+    await page.keyboard.press("Enter");
+    // Enter either zooms in, which splits that group up, or opens the list of its benches.
+    const same = page.locator(`.leaflet-marker-icon[title="${title}"]`);
+    await expect
+      .poll(async () => (await page.locator(".leaflet-popup").isVisible()) || (await same.count()) === 0)
+      .toBe(true);
   });
 
   test("bench wishes have their own dashed pins", async ({ page }) => {

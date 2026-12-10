@@ -25,8 +25,8 @@ export default function MapPage() {
     <div className="frame pt-12 sm:pt-16">
       <h1 className="display text-5xl sm:text-6xl">The map</h1>
       <p className="lede mt-5">
-        Every bench, plus the trash cans and dog bag stations spotted along the way. Zoom in to see them all, and tap a bench for a
-        peek at its view.
+        Every bench, plus the trash cans and dog bag stations spotted along the way. A numbered pin is a few benches
+        close together: tap it to zoom in. Tap a bench for a peek at its view.
       </p>
 
       <div className="mt-8">

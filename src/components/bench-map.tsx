@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
 import type { CircleMarker, LayerGroup, Map as LeafletMap, Marker } from "leaflet";
 import { bearingDegrees, compassPoint, distanceMeters } from "@/lib/geo";
+import { groupByPixels, listNames, zoomToSeparate } from "@/lib/pin-groups";
 
 export type MapBench = {
   slug: string;
@@ -57,6 +58,9 @@ const WALK_METERS_PER_MINUTE = 80;
 const FAR_AWAY_METERS = 5000;
 /** Stop waiting on the browser after this long (its own 15 s timeout only covers finding the position). */
 const LOCATE_GIVE_UP_MS = 20_000;
+/** Bench pins are 30px across; closer than this and they'd cover each other, so they share a numbered pin. */
+const GROUP_RADIUS_PX = 34;
+const MAX_ZOOM = 19;
 
 function distanceText(meters: number) {
   return meters < 1000 ? `${Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`;
@@ -88,6 +92,36 @@ function popup(parts: { title: string; text?: string; href?: string; img?: strin
   return root;
 }
 
+// Lists benches that sit too close together to tell apart on the map, as plain links.
+function groupPopup(items: { slug: string; title: string }[], zoomIn?: () => void) {
+  const root = document.createElement("div");
+  root.className = "grid gap-2 max-w-[15rem]";
+  const heading = document.createElement("strong");
+  heading.className = "text-lg";
+  heading.textContent = `${items.length} benches close together`;
+  root.append(heading);
+  const list = document.createElement("ul");
+  list.className = "pin-group-list";
+  for (const item of items) {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = `/benches/${item.slug}`;
+    a.textContent = item.title;
+    li.append(a);
+    list.append(li);
+  }
+  root.append(list);
+  if (zoomIn) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pin-group-zoom";
+    button.textContent = "Zoom in closer";
+    button.addEventListener("click", zoomIn);
+    root.append(button);
+  }
+  return root;
+}
+
 type Found = { slug: string; title: string; meters: number; direction: string } | { far: true; meters: number };
 
 export function BenchMap({
@@ -109,6 +143,11 @@ export function BenchMap({
   const youMarker = useRef<CircleMarker | null>(null);
   /** Bumped on each "find nearest" press, so a late answer from an abandoned attempt is ignored. */
   const locateAttempt = useRef(0);
+  /** Slugs that pass the filters; read by the grouping, which runs on every zoom. */
+  const visibleSlugs = useRef<Set<string>>(new Set(benches.map((b) => b.slug)));
+  /** The nearest bench after "Find", drawn on its own in blaze even when neighbours are grouped. */
+  const highlighted = useRef<string | null>(null);
+  const regroup = useRef<((zoom?: number) => void) | null>(null);
   const [ready, setReady] = useState(false);
   const [showBenches, setShowBenches] = useState(true);
   const [showTrash, setShowTrash] = useState(true);
@@ -158,29 +197,98 @@ export function BenchMap({
         }).addTo(m);
 
         markers.clear();
-        const benchLayer = L.layerGroup(
-          benches.map((b) => {
-            const active = b.slug === activeSlug;
-            const marker = L.marker([b.lat, b.lng], {
-              title: b.title,
-              alt: `Bench: ${b.title}`,
-              keyboard: true,
-              zIndexOffset: active ? 1000 : 0,
-              icon: L.divIcon({
-                className: "",
-                html: `<span class="pin pin-bench" data-active="${active}">${BENCH_SVG}</span>`,
-                iconSize: [30, 30],
-                iconAnchor: [15, 15],
-                popupAnchor: [0, -14],
-              }),
+        const benchLayer = L.layerGroup();
+        benches.forEach((b) => {
+          const active = b.slug === activeSlug;
+          const marker = L.marker([b.lat, b.lng], {
+            title: b.title,
+            alt: `Bench: ${b.title}`,
+            keyboard: true,
+            zIndexOffset: active ? 1000 : 0,
+            icon: L.divIcon({
+              className: "",
+              html: `<span class="pin pin-bench" data-active="${active}">${BENCH_SVG}</span>`,
+              iconSize: [30, 30],
+              iconAnchor: [15, 15],
+              popupAnchor: [0, -14],
+            }),
+          });
+          const note = b.trashCan ? `${b.summary} Has a trash can beside it.` : b.summary;
+          marker.bindPopup(
+            popup({ title: b.title, text: active ? "You're looking at this one." : note, href: active ? undefined : `/benches/${b.slug}`, img: b.thumb }),
+          );
+          markers.set(b.slug, marker);
+        });
+        benchLayer.addTo(m);
+
+        // Benches whose pins would overlap at this zoom share one numbered pin. Re-run on every zoom
+        // and filter change; unchanged groupings leave the map alone so open popups stay open.
+        let shownGroups: Marker[] = [];
+        let shownKey = "";
+        const placePins = (zoom = m.getZoom()) => {
+          const pinned = new Set([activeSlug, highlighted.current].filter((s): s is string => !!s));
+          const loose = benches.filter((b) => visibleSlugs.current.has(b.slug) && !pinned.has(b.slug));
+          const groups = groupByPixels(loose, (b) => m.project([b.lat, b.lng], zoom), GROUP_RADIUS_PX);
+          const singles = new Set([...pinned].filter((s) => visibleSlugs.current.has(s)));
+          for (const g of groups) if (g.length === 1) singles.add(g[0].slug);
+          const key = groups.map((g) => g.map((b) => b.slug).join("+")).join(" ") + "|" + [...pinned].join(" ");
+          if (key === shownKey) return;
+          shownKey = key;
+
+          for (const [slug, marker] of markers) {
+            if (singles.has(slug)) benchLayer.addLayer(marker);
+            else benchLayer.removeLayer(marker);
+          }
+          for (const old of shownGroups) benchLayer.removeLayer(old);
+          shownGroups = groups
+            .filter((g) => g.length > 1)
+            .map((g) => {
+              const names = listNames(g.map((b) => b.title));
+              const center = L.latLngBounds(g.map((b) => [b.lat, b.lng] as [number, number])).getCenter();
+              const marker = L.marker(center, {
+                title: `${g.length} benches close together: ${names}`,
+                alt: `${g.length} benches: ${names}`,
+                keyboard: true,
+                riseOnHover: true,
+                icon: L.divIcon({
+                  className: "",
+                  html: `<span class="pin pin-group" data-count="${g.length}">${g.length}</span>`,
+                  iconSize: [34, 34],
+                  iconAnchor: [17, 17],
+                }),
+              });
+              const list = () => {
+                const now = m.getZoom();
+                const closer = now < MAX_ZOOM ? () => m.setView(center, Math.min(MAX_ZOOM, now + 2)) : undefined;
+                L.popup({ offset: [0, -12] }).setLatLng(center).setContent(groupPopup(g, closer)).openOn(m);
+              };
+              // Zoom in far enough to split them up when the map can; otherwise list them.
+              // Zoom in until they split up: all the way apart if the map can, or else far enough to
+              // frame them, which still splits off any that aren't stacked. List the ones that stay together.
+              const open = () => {
+                const now = m.getZoom();
+                const project = (z: number) => (b: MapBench) => m.project([b.lat, b.lng], z);
+                const apart = zoomToSeparate(g.map(project(now)), now, GROUP_RADIUS_PX, MAX_ZOOM);
+                const stuck = groupByPixels(g, project(MAX_ZOOM), GROUP_RADIUS_PX).length === 1;
+                const framed = Math.min(MAX_ZOOM, m.getBoundsZoom(L.latLngBounds(g.map((b) => [b.lat, b.lng] as [number, number])), false, L.point(96, 96)));
+                const target = apart ?? framed;
+                if (!stuck && target > now) m.setView(center, target);
+                else list();
+              };
+              marker.on("click", open);
+              // Leaflet only wires Enter for markers with a bound popup; this pin is a button, so Enter and Space.
+              marker.on("keypress", (e) => {
+                const key = (e as unknown as { originalEvent: KeyboardEvent }).originalEvent;
+                if (key.key !== "Enter" && key.key !== " ") return;
+                key.preventDefault();
+                open();
+              });
+              return marker;
             });
-            const note = b.trashCan ? `${b.summary} Has a trash can beside it.` : b.summary;
-            markers.set(b.slug, marker);
-            return marker.bindPopup(
-              popup({ title: b.title, text: active ? "You're looking at this one." : note, href: active ? undefined : `/benches/${b.slug}`, img: b.thumb }),
-            );
-          }),
-        ).addTo(m);
+          for (const g of shownGroups) benchLayer.addLayer(g);
+        };
+        regroup.current = placePins;
+        m.on("zoomend", () => placePins());
 
         const smallPins = (spots: MapTrash[], title: string, className: string, svg: string, text?: string) =>
           L.layerGroup(
@@ -189,6 +297,8 @@ export function BenchMap({
                 title,
                 alt: title,
                 keyboard: true,
+                // Small pins tuck under bench pins when they share a spot.
+                zIndexOffset: -500,
                 icon: L.divIcon({
                   className: "",
                   html: `<span class="pin ${className}">${svg}</span>`,
@@ -230,11 +340,14 @@ export function BenchMap({
           else m.setView([27.8517, -82.2123], 15);
         };
         m.setView([27.8517, -82.2123], 15);
+        placePins();
         let framed = false;
         observer = new ResizeObserver(([entry]) => {
           if (entry.contentRect.width === 0 || entry.contentRect.height === 0) return;
           if (!framed) {
             framed = true;
+            // Lets tests (and anything else) know the first view has landed and pins are placed for it.
+            m.once("moveend", () => el.current?.setAttribute("data-framed", "true"));
             frame();
           } else m.invalidateSize();
         });
@@ -253,6 +366,7 @@ export function BenchMap({
       map.current?.remove();
       map.current = null;
       youMarker.current = null;
+      regroup.current = null;
       markers.clear();
       setReady(false);
     };
@@ -264,11 +378,8 @@ export function BenchMap({
     const { benches: b, trash: t, dog: d, wish: w } = layers.current;
     if (!ready || !m || !b || !t || !d || !w) return;
     // Bench pins follow both the "Benches" checkbox and the chosen filters.
-    const keep = new Set(visibleKey.split(" "));
-    for (const [slug, marker] of benchMarkers.current) {
-      if (keep.has(slug)) b.addLayer(marker);
-      else b.removeLayer(marker);
-    }
+    visibleSlugs.current = new Set(visibleKey ? visibleKey.split(" ") : []);
+    regroup.current?.();
     if (showBenches) b.addTo(m);
     else b.remove();
     if (showTrash) t.addTo(m);
@@ -279,8 +390,23 @@ export function BenchMap({
     else w.remove();
   }, [ready, visibleKey, showBenches, showTrash, showDog, showWish]);
 
+  // Blaze marks the nearest bench; pass null to hand the blaze back.
+  const highlight = (slug: string | null) => {
+    const previous = highlighted.current;
+    if (previous === slug) return;
+    highlighted.current = slug;
+    for (const s of [previous, slug]) {
+      if (!s || s === activeSlug) continue;
+      const marker = benchMarkers.current.get(s);
+      marker?.setZIndexOffset(s === slug ? 1000 : 0);
+      const pin = marker?.getElement()?.querySelector<HTMLElement>(".pin-bench");
+      if (pin) pin.dataset.active = String(s === slug);
+    }
+  };
+
   const toggleFilter = (slug: string) => {
     setFound(null);
+    highlight(null);
     setChosen((c) => (c.includes(slug) ? c.filter((s) => s !== slug) : [...c, slug]));
   };
 
@@ -288,6 +414,8 @@ export function BenchMap({
   const findNearest = () => {
     setLocateError("");
     setFound(null);
+    highlight(null);
+    regroup.current?.();
     if (!("geolocation" in navigator)) {
       setLocateError("Your browser can't share its location, so this button can't help here.");
       return;
@@ -339,7 +467,12 @@ export function BenchMap({
           .bindTooltip("You are here")
           .addTo(m);
         setShowBenches(true);
-        m.fitBounds(L.latLngBounds([[here.lat, here.lng], [best.b.lat, best.b.lng]]), { padding: [48, 48], maxZoom: 18 });
+        highlight(best.b.slug);
+        // Place the pins for the zoom we're about to land on, so the nearest bench stands alone
+        // (and its popup stays open) instead of hiding in a group mid-animation.
+        const bounds = L.latLngBounds([[here.lat, here.lng], [best.b.lat, best.b.lng]]);
+        regroup.current?.(Math.min(18, m.getBoundsZoom(bounds, false, L.point(96, 96))));
+        m.fitBounds(bounds, { padding: [48, 48], maxZoom: 18 });
         benchMarkers.current.get(best.b.slug)?.openPopup();
         setFound({
           slug: best.b.slug,
