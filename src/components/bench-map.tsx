@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import type { CircleMarker, LayerGroup, Map as LeafletMap, Marker } from "leaflet";
+import type { CircleMarker, DivIcon, LayerGroup, Map as LeafletMap, Marker } from "leaflet";
 import { bearingDegrees, compassPoint, distanceMeters } from "@/lib/geo";
 import { groupByPixels, listNames, zoomToSeparate } from "@/lib/pin-groups";
 
@@ -148,6 +148,9 @@ export function BenchMap({
   /** The nearest bench after "Find", drawn on its own in blaze even when neighbours are grouped. */
   const highlighted = useRef<string | null>(null);
   const regroup = useRef<((zoom?: number) => void) | null>(null);
+  /** Builds a bench pin icon. Leaflet rebuilds a pin's element from its icon whenever the pin is
+   *  re-added, so the blaze has to live in the icon, not in the element. */
+  const benchIcon = useRef<((active: boolean) => DivIcon) | null>(null);
   const [ready, setReady] = useState(false);
   const [showBenches, setShowBenches] = useState(true);
   const [showTrash, setShowTrash] = useState(true);
@@ -198,6 +201,15 @@ export function BenchMap({
 
         markers.clear();
         const benchLayer = L.layerGroup();
+        const makeIcon = (active: boolean) =>
+          L.divIcon({
+            className: "",
+            html: `<span class="pin pin-bench" data-active="${active}">${BENCH_SVG}</span>`,
+            iconSize: [30, 30],
+            iconAnchor: [15, 15],
+            popupAnchor: [0, -14],
+          });
+        benchIcon.current = makeIcon;
         benches.forEach((b) => {
           const active = b.slug === activeSlug;
           const marker = L.marker([b.lat, b.lng], {
@@ -205,13 +217,7 @@ export function BenchMap({
             alt: `Bench: ${b.title}`,
             keyboard: true,
             zIndexOffset: active ? 1000 : 0,
-            icon: L.divIcon({
-              className: "",
-              html: `<span class="pin pin-bench" data-active="${active}">${BENCH_SVG}</span>`,
-              iconSize: [30, 30],
-              iconAnchor: [15, 15],
-              popupAnchor: [0, -14],
-            }),
+            icon: makeIcon(active),
           });
           const note = b.trashCan ? `${b.summary} Has a trash can beside it.` : b.summary;
           marker.bindPopup(
@@ -225,6 +231,10 @@ export function BenchMap({
         // and filter change; unchanged groupings leave the map alone so open popups stay open.
         let shownGroups: Marker[] = [];
         let shownKey = "";
+        /** Which numbered pin each grouped bench is in right now. */
+        const groupOf = new Map<string, Marker>();
+        /** The open "N benches close together" list, if any; it goes stale when the groups change. */
+        let listPopup: ReturnType<typeof L.popup> | null = null;
         const placePins = (zoom = m.getZoom()) => {
           const pinned = new Set([activeSlug, highlighted.current].filter((s): s is string => !!s));
           const loose = benches.filter((b) => visibleSlugs.current.has(b.slug) && !pinned.has(b.slug));
@@ -234,6 +244,9 @@ export function BenchMap({
           const key = groups.map((g) => g.map((b) => b.slug).join("+")).join(" ") + "|" + [...pinned].join(" ");
           if (key === shownKey) return;
           shownKey = key;
+          if (listPopup) m.closePopup(listPopup);
+          listPopup = null;
+          groupOf.clear();
 
           for (const [slug, marker] of markers) {
             if (singles.has(slug)) benchLayer.addLayer(marker);
@@ -257,31 +270,42 @@ export function BenchMap({
                   iconAnchor: [17, 17],
                 }),
               });
+              for (const b of g) groupOf.set(b.slug, marker);
               const list = () => {
                 const now = m.getZoom();
                 const closer = now < MAX_ZOOM ? () => m.setView(center, Math.min(MAX_ZOOM, now + 2)) : undefined;
-                L.popup({ offset: [0, -12] }).setLatLng(center).setContent(groupPopup(g, closer)).openOn(m);
+                listPopup = L.popup({ offset: [0, -12] }).setLatLng(center).setContent(groupPopup(g, closer)).openOn(m);
               };
-              // Zoom in far enough to split them up when the map can; otherwise list them.
               // Zoom in until they split up: all the way apart if the map can, or else far enough to
               // frame them, which still splits off any that aren't stacked. List the ones that stay together.
-              const open = () => {
+              const open = (fromKeyboard: boolean) => {
                 const now = m.getZoom();
                 const project = (z: number) => (b: MapBench) => m.project([b.lat, b.lng], z);
                 const apart = zoomToSeparate(g.map(project(now)), now, GROUP_RADIUS_PX, MAX_ZOOM);
                 const stuck = groupByPixels(g, project(MAX_ZOOM), GROUP_RADIUS_PX).length === 1;
                 const framed = Math.min(MAX_ZOOM, m.getBoundsZoom(L.latLngBounds(g.map((b) => [b.lat, b.lng] as [number, number])), false, L.point(96, 96)));
                 const target = apart ?? framed;
-                if (!stuck && target > now) m.setView(center, target);
-                else list();
+                if (stuck || target <= now) return list();
+                // Zooming replaces this pin, which would drop keyboard focus onto the page body.
+                // Hand it to where the first of these benches is drawn now (the pins regroup on zoomend first).
+                if (fromKeyboard) {
+                  m.once("zoomend", () => {
+                    const single = markers.get(g[0].slug);
+                    const next = single && benchLayer.hasLayer(single) ? single : groupOf.get(g[0].slug);
+                    next?.getElement()?.focus();
+                  });
+                }
+                m.setView(center, target);
               };
-              marker.on("click", open);
-              // Leaflet only wires Enter for markers with a bound popup; this pin is a button, so Enter and Space.
-              marker.on("keypress", (e) => {
-                const key = (e as unknown as { originalEvent: KeyboardEvent }).originalEvent;
-                if (key.key !== "Enter" && key.key !== " ") return;
-                key.preventDefault();
-                open();
+              marker.on("click", () => open(false));
+              // Leaflet only wires Enter for markers with a bound popup. This pin is a button, so take
+              // Enter and Space on keydown, before Space can scroll the page.
+              marker.on("add", () => {
+                marker.getElement()?.addEventListener("keydown", (e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  open(true);
+                });
               });
               return marker;
             });
@@ -367,6 +391,7 @@ export function BenchMap({
       map.current = null;
       youMarker.current = null;
       regroup.current = null;
+      benchIcon.current = null;
       markers.clear();
       setReady(false);
     };
@@ -398,15 +423,19 @@ export function BenchMap({
     for (const s of [previous, slug]) {
       if (!s || s === activeSlug) continue;
       const marker = benchMarkers.current.get(s);
-      marker?.setZIndexOffset(s === slug ? 1000 : 0);
-      const pin = marker?.getElement()?.querySelector<HTMLElement>(".pin-bench");
-      if (pin) pin.dataset.active = String(s === slug);
+      const icon = benchIcon.current?.(s === slug);
+      if (!marker || !icon) continue;
+      marker.setZIndexOffset(s === slug ? 1000 : 0);
+      // setIcon, not a DOM tweak: the pin may be inside a group right now, and Leaflet rebuilds
+      // its element from the icon each time it comes back onto the map.
+      marker.setIcon(icon);
     }
   };
 
   const toggleFilter = (slug: string) => {
     setFound(null);
     highlight(null);
+    map.current?.closePopup();
     setChosen((c) => (c.includes(slug) ? c.filter((s) => s !== slug) : [...c, slug]));
   };
 

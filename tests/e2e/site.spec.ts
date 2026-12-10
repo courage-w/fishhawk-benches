@@ -410,6 +410,59 @@ test.describe("navigation", () => {
     await expect
       .poll(async () => (await page.locator(".leaflet-popup").isVisible()) || (await same.count()) === 0)
       .toBe(true);
+    // Focus stays on the map, on a pin, rather than dropping back to the top of the page.
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.classList.contains("leaflet-marker-icon") || !!document.activeElement?.closest(".leaflet-popup")))
+      .toBe(true);
+  });
+
+  test("Space on a numbered pin acts like a button and doesn't scroll the page", async ({ page }) => {
+    await page.goto("/map");
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    const group = page.locator(".leaflet-marker-icon:has(.pin-group)").first();
+    const title = (await group.getAttribute("title"))!;
+    await group.focus();
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press(" ");
+    const same = page.locator(`.leaflet-marker-icon[title="${title}"]`);
+    await expect
+      .poll(async () => (await page.locator(".leaflet-popup").isVisible()) || (await same.count()) === 0)
+      .toBe(true);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  });
+
+  test("the nearest bench wears the blaze even when it started inside a numbered pin", async ({ page, context }) => {
+    await context.grantPermissions(["geolocation"]);
+    // Right beside the playground benches, which share a numbered pin at the overview zoom.
+    await context.setGeolocation({ latitude: 27.85295, longitude: -82.22012 });
+    await page.goto("/map");
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    await expect(page.locator('.leaflet-marker-icon[title*="benches close together"][title*="Twin Benches by the Slides"]')).toHaveCount(1);
+    await page.getByRole("button", { name: "Find the nearest bench" }).click();
+    const nearest = page.getByText(/^Nearest: .+ min walk\)\.$/);
+    await expect(nearest).toBeVisible();
+    const name = /^Nearest: (.+?), \d/.exec(await nearest.innerText())![1];
+    const blaze = page.locator('.leaflet-container .leaflet-marker-icon:has(.pin-bench[data-active="true"])');
+    await expect(blaze).toHaveCount(1);
+    await expect(blaze).toHaveAttribute("title", name);
+    // It keeps the blaze when the bench pins are hidden and shown again.
+    await page.getByRole("checkbox", { name: /Benches/ }).uncheck();
+    await page.getByRole("checkbox", { name: /Benches/ }).check();
+    await expect(blaze).toHaveCount(1);
+  });
+
+  test("a bench list closes when a filter changes the pins", async ({ page }) => {
+    await page.goto("/map");
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    const group = page.locator('.leaflet-marker-icon[title*="benches close together"][title*="Twin Benches by the Slides"]');
+    const popup = page.locator(".leaflet-popup", { hasText: "benches close together" });
+    for (let i = 0; i < 6 && !(await popup.isVisible()); i++) {
+      await group.click();
+      await page.waitForTimeout(400);
+    }
+    await expect(popup).toBeVisible();
+    await page.getByRole("button", { name: "Water view" }).click();
+    await expect(popup).toHaveCount(0);
   });
 
   test("bench wishes have their own dashed pins", async ({ page }) => {

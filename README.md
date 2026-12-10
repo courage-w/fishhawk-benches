@@ -241,5 +241,6 @@ More detail, including how the contact form is protected, is in
 - [Adding benches](docs/adding-benches.md)
 - [Deploying](docs/deploying.md)
 - [Legal review notes](LEGAL-REVIEW.md)
+- [Code review instructions](REVIEW.md): what `/code-review` (and Claude Code Review on pull requests) should flag here
 
 Map screenshots © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
