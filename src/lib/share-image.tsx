@@ -9,8 +9,13 @@ export const shareSize = { width: 1200, height: 630 };
 const font = readFileSync(path.join(process.cwd(), "assets", "Newsreader.ttf"));
 
 export async function shareImage({ photo, kicker, title }: { photo: string; kicker: string; title: string }) {
-  const jpeg = readFileSync(path.join(process.cwd(), "public", photo));
-  const src = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+  return shareImageFrom({ file: path.join(process.cwd(), "public", photo), kicker, title });
+}
+
+/** Same layout from any JPEG or PNG on disk (absolute path), e.g. a walk's route map. */
+export async function shareImageFrom({ file, kicker, title }: { file: string; kicker: string; title: string }) {
+  const mime = file.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
+  const src = `data:${mime};base64,${readFileSync(file).toString("base64")}`;
   return new ImageResponse(
     (
       <div style={{ width: "100%", height: "100%", display: "flex", position: "relative", background: "#142326" }}>

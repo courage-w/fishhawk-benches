@@ -522,6 +522,92 @@ body {
   border-color: var(--pond);
 }
 
+/* Bench walks: the walked line, cased so it reads over any street, and numbered stops. */
+.bench-map path.walk-casing {
+  stroke: var(--paper-raised);
+  stroke-opacity: 0.9;
+  fill: none;
+}
+.bench-map path.walk-line {
+  stroke: var(--pond);
+  fill: none;
+}
+.pin-stop {
+  width: 30px;
+  height: 30px;
+  background: var(--pond);
+  color: var(--paper-raised);
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px; /* Overpass sits high in its box; this centres the digits optically. */
+  cursor: pointer;
+}
+/* Start and finish: ink, with a pond ring, so it stands apart without borrowing the blaze. */
+.pin-stop[data-start="true"] {
+  width: 34px;
+  height: 34px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  box-shadow:
+    0 0 0 3px var(--pond),
+    0 1px 6px 3px rgb(0 0 0 / 0.3);
+}
+/* Stops too close to tell apart at this zoom: one wider pin with their numbers ("3–5"). */
+.pin-stop-group {
+  width: 44px;
+  height: 30px;
+  font-size: 0.8rem;
+  letter-spacing: -0.01em;
+  box-shadow:
+    0 0 0 3px var(--pond),
+    0 1px 6px 3px rgb(0 0 0 / 0.3);
+}
+.pin-stop-group[data-start="true"] {
+  width: 44px;
+  height: 30px;
+}
+.leaflet-marker-icon:hover .pin-stop,
+.leaflet-marker-icon:focus-visible .pin-stop {
+  transform: scale(1.12);
+}
+/* The same numbers in the stop list on the page. */
+.stop-number {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: var(--pond);
+  color: var(--paper-raised);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+.stop-number[data-start="true"] {
+  background: var(--ink);
+  box-shadow: 0 0 0 3px var(--pond);
+}
+/* The line between stops in the list, like the route itself. */
+.stop-list > li {
+  position: relative;
+}
+.stop-list > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: calc(1.125rem - 2px);
+  top: 2.75rem;
+  bottom: -0.5rem;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--pond);
+  opacity: 0.35;
+}
+
 /* A spot with no bench yet: hollow, dashed version of the bench pin. */
 .pin-wish {
   width: 30px;

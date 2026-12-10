@@ -4,10 +4,12 @@ import { BenchMap } from "@/components/bench-map";
 import { BenchRow, blur, formatDate } from "@/components/bench-parts";
 import { JsonLd } from "@/components/json-ld";
 import { Panorama } from "@/components/panorama";
+import { WalkCard } from "@/components/walk-parts";
 import { getBenches, getTrashSpots, placeholderFor } from "@/lib/content/load";
 import { toMapBenches, toMapTrash } from "@/lib/content/map-data";
 import { photoSrc, type Bench } from "@/lib/content/parse";
 import { homePicks } from "@/lib/content/picks";
+import { getWalks } from "@/lib/content/walks";
 import { site } from "@/lib/site";
 
 export const ensureStatic = "navigation";
@@ -25,6 +27,7 @@ const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven
 
 export default function HomePage() {
   const benches = getBenches();
+  const walks = getWalks();
   const hero = pickHero(benches);
   const picks = homePicks(benches);
   const latest = benches[0]?.addedAt;
@@ -131,6 +134,22 @@ export default function HomePage() {
             </p>
           )}
         </section>
+
+        {walks.length > 0 && (
+          <section aria-labelledby="walk-heading" className="mt-16">
+            <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-rule pb-3">
+              <h2 id="walk-heading" className="text-3xl">Take a walk</h2>
+              {walks.length > 1 && (
+                <Link href="/walks" className="min-h-11 content-center">
+                  All {walks.length} walks
+                </Link>
+              )}
+            </div>
+            <div className="mt-6">
+              <WalkCard walk={walks[0]} headingLevel={3} />
+            </div>
+          </section>
+        )}
 
         <section aria-labelledby="map-heading" className="mt-16">
           <h2 id="map-heading" className="text-3xl">Where they are</h2>

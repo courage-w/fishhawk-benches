@@ -53,3 +53,6 @@ next-env.d.ts
 
 # seat-view match previews
 /.seat-view-preview/
+
+# OpenStreetMap data and tiles cached by `npm run route`
+/.route-cache/

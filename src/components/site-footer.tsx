@@ -4,6 +4,7 @@ import { site } from "@/lib/site";
 const LINKS = [
   { href: "/benches", label: "All benches" },
   { href: "/map", label: "Map" },
+  { href: "/walks", label: "Bench walks" },
   { href: "/about", label: "About" },
   { href: "/contact", label: "Suggest a bench" },
   { href: "/feed.xml", label: "RSS feed" },

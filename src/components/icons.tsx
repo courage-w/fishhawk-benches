@@ -42,3 +42,23 @@ export function CompassArrow({ degrees, className }: { degrees: number; classNam
     </svg>
   );
 }
+
+/** Arrow into a tray: a file download. */
+export function DownloadIcon({ className, title }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} {...a11y(title)}>
+      <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14" />
+    </svg>
+  );
+}
+
+/** A winding path with a start dot: a walk. */
+export function RouteIcon({ className, title }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} {...a11y(title)}>
+      <circle cx="6" cy="18" r="2" />
+      <circle cx="18" cy="6" r="2" />
+      <path d="M8 18h6.5a3.5 3.5 0 0 0 0-7h-5a3.5 3.5 0 0 1 0-7H16" />
+    </svg>
+  );
+}

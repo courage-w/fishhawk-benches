@@ -6,6 +6,7 @@ import { site } from "@/lib/site";
 export const NAV = [
   { href: "/benches", label: "Benches" },
   { href: "/map", label: "Map" },
+  { href: "/walks", label: "Walks" },
   { href: "/about", label: "About" },
   { href: "/contact", label: "Say hello" },
 ] as const;

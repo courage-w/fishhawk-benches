@@ -13,13 +13,14 @@ photo, panorama, pros/cons, and a Leaflet map of benches and trash cans.
 - `src/app/`: App Router pages, all prerendered (`ensureStatic = "navigation"` + `generateStaticParams`). `feed.xml`, `sitemap.ts`, `robots.ts`.
 - `src/app/contact/`: Server Action → `src/lib/contact/` (validate, rate-limit, Resend mailer).
 - `scripts/ingest.ts`: HEIC/JPG → grouped drafts via EXIF time/GPS/heading (`src/lib/cluster.ts`). `scripts/validate.ts`: content gate.
+- `routes/*.json`: bench walks (ordered slugs + OSM-routed track). `npm run route` writes the GPX and map PNG next to it (`-- --rebuild` re-routes along OSM sidewalks/paths); `validate` checks they still match the benches. Served at `/walks/<id>` (map, stops in order, GPX download via `src/lib/content/walks.ts`).
 - Scripts run with Node's built-in TypeScript support, so files they import use `.ts` extensions.
 
 ## Commands
 
 `npm run dev` · `npm run build` · `npm run lint` · `npm run typecheck` · `npm run validate` ·
 `npm run test` (Vitest) · `npm run test:e2e` (Playwright, needs a fresh build) · `npm run ingest` ·
-`npm run check` (everything except e2e).
+`npm run route` (needs `NEXT_PUBLIC_SITE_URL` set to the live site) · `npm run check` (everything except e2e).
 
 ## Conventions
 

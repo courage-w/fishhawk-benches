@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const PAGES = ["/", "/benches", "/benches/between-two-ponds", "/benches/corner-oaks", "/benches/tag/shaded", "/map", "/about", "/contact", "/privacy", "/terms", "/offline"];
+const PAGES = ["/", "/benches", "/benches/between-two-ponds", "/benches/corner-oaks", "/benches/tag/shaded", "/map", "/walks", "/walks/favorite-benches-loop", "/about", "/contact", "/privacy", "/terms", "/offline"];
 
 // Don't hit OpenStreetMap from tests: answer tile requests with a blank PNG.
 const BLANK_PNG = Buffer.from(
@@ -503,6 +503,98 @@ test.describe("navigation", () => {
     await page.clock.fastForward(21_000);
     await expect(page.getByText(/^Your browser didn't share a location/)).toBeVisible();
     await expect(button).toBeEnabled();
+  });
+});
+
+test.describe("bench walks", () => {
+  const WALK = "/walks/favorite-benches-loop";
+
+  test("the walk page shows the stats, every bench in order, and the way back", async ({ page }) => {
+    await page.goto(WALK);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Favorite benches loop");
+    await expect(page.getByText(/^A [\d.]+ mi loop past 10 benches, starting and ending at Between Two Ponds\./)).toBeVisible();
+    const stops = page.locator("ol.stop-list > li");
+    await expect(stops).toHaveCount(10);
+    await expect(stops.first().getByRole("heading")).toContainText("Between Two Ponds");
+    await expect(stops.last().getByRole("heading")).toContainText("Memorial Bench at the Quiet Pond");
+    // Distances along the walk only ever grow.
+    const along = await stops.locator(".sign").allInnerTexts();
+    const miles = along.slice(1).map((t) => {
+      const m = /· ([\d.]+) (mi|ft) in/.exec(t)!;
+      return m[2] === "mi" ? Number(m[1]) : Number(m[1]) / 5280;
+    });
+    for (let i = 1; i < miles.length; i++) expect(miles[i]).toBeGreaterThanOrEqual(miles[i - 1]);
+    await expect(page.getByText(/^Back to Between Two Ponds, where you started\.$/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Walks", exact: true }).first()).toHaveAttribute("aria-current", "page");
+  });
+
+  test("the GPX downloads with every bench as a waypoint", async ({ page, request }) => {
+    await page.goto(WALK);
+    const link = page.getByRole("link", { name: "Download the GPX" });
+    const res = await request.get((await link.getAttribute("href"))!);
+    expect(res.status()).toBe(200);
+    expect(res.headers()["content-type"]).toContain("application/gpx+xml");
+    expect(res.headers()["content-disposition"]).toContain("fishhawk-favorite-benches-loop.gpx");
+    const gpx = await res.text();
+    expect(gpx).toMatch(/^<\?xml/);
+    expect((gpx.match(/<wpt /g) ?? []).length).toBe(10);
+    expect((gpx.match(/<trkpt /g) ?? []).length).toBeGreaterThan(100);
+    const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+    expect(download.suggestedFilename()).toBe("fishhawk-favorite-benches-loop.gpx");
+  });
+
+  test("the map draws the route and all ten stops, grouping the ones that overlap", async ({ page }) => {
+    await page.goto(WALK);
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    await expect(page.locator(".bench-map path.walk-line")).toHaveCount(1);
+    const numbers = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".leaflet-container .pin-stop")].flatMap((el) => {
+        const t = el.textContent!.trim();
+        const run = /^(\d+)–(\d+)$/.exec(t);
+        if (run) return Array.from({ length: Number(run[2]) - Number(run[1]) + 1 }, (_, i) => Number(run[1]) + i);
+        return t.split(/,\s*/).map(Number);
+      }),
+    );
+    // Every stop is on the map, alone or in a group. (A "6+" label would only appear for scattered numbers.)
+    expect(numbers.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  test("Show on map opens that bench on the map, even when it shares a pin", async ({ page }) => {
+    await page.goto(WALK);
+    await expect(page.locator("[data-framed]")).toBeAttached();
+    await page.getByRole("button", { name: "Show on map: Pond by the Boardwalk" }).click();
+    await expect(page.locator(".leaflet-popup", { hasText: "Pond by the Boardwalk" })).toBeVisible();
+    // Twin Benches sits 5 m from Playground Path: no zoom separates them, so their list opens.
+    await page.getByRole("button", { name: "Show on map: Twin Benches by the Slides" }).click();
+    await expect(page.locator(".leaflet-popup", { hasText: "Twin Benches by the Slides" })).toBeVisible();
+  });
+
+  test("Show on map works before the map has loaded", async ({ page }) => {
+    await page.goto(WALK);
+    // Straight away, before scrolling: the map is still waiting to load.
+    await page.getByRole("button", { name: "Show on map: Memorial Bench at the Quiet Pond" }).click();
+    await expect(page.locator(".leaflet-popup", { hasText: "Memorial Bench at the Quiet Pond" })).toBeVisible();
+  });
+
+  test("walks are linked from the home page, the walks list and the sitemap, with a share image", async ({ page, request }) => {
+    await page.goto("/");
+    await page.getByRole("region", { name: "Take a walk" }).getByRole("link", { name: "Favorite benches loop" }).click();
+    await expect(page).toHaveURL(/\/walks\/favorite-benches-loop$/);
+    await page.goto("/walks");
+    await expect(page.getByRole("heading", { name: "Favorite benches loop" })).toBeVisible();
+    const sitemap = await (await request.get("/sitemap.xml")).text();
+    expect(sitemap).toContain("/walks/favorite-benches-loop");
+    await page.goto(WALK);
+    const og = await page.locator('meta[property="og:image"]').getAttribute("content");
+    expect(og).toMatch(/\/walks\/favorite-benches-loop\/opengraph-image/);
+    const image = await request.get(new URL(og!).pathname + new URL(og!).search);
+    expect(image.status()).toBe(200);
+    expect(image.headers()["content-type"]).toBe("image/png");
+  });
+
+  test("an unknown walk is a 404, and so is its GPX", async ({ request }) => {
+    expect((await request.get("/walks/nope")).status()).toBe(404);
+    expect((await request.get("/walks/nope/gpx")).status()).toBe(404);
   });
 });
 

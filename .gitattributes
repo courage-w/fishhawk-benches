@@ -1,0 +1,3 @@
+# validate compares GPX files byte for byte with what `npm run route` writes (LF).
+routes/*.gpx text eol=lf
+routes/*.json text eol=lf
